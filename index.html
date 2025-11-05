@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>88 Key MIDI Piano Listener</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;500;700&display=swap">
+<style>
+:root{--bg:#0b0f14;--panel:#0f1720;--muted:#94a3b8;--accent:#2b7dff;--white-key:#fff;--black-key:#050505;--active:#2b7dff}
+*{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+html,body{height:100%;margin:0;background:linear-gradient(180deg,#05060a 0%,var(--bg) 100%);color:var(--muted)}
+.midi-panel{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:999;background:#fff;color:#000;padding:14px;border-radius:12px;box-shadow:0 10px 30px rgba(2,6,23,0.3);display:flex;gap:12px;align-items:flex-start}
+.midi-title{font-weight:700;font-size:16px;margin-right:6px}
+.midi-list{display:flex;gap:8px;flex-wrap:wrap;max-width:780px}
+.midi-btn{background:#f7f7f8;border:1px solid rgba(0,0,0,0.08);padding:10px 14px;border-radius:10px;font-weight:700;cursor:pointer}
+.midi-btn.active{background:var(--accent);color:#fff;border-color:rgba(0,0,0,0.08);box-shadow:0 6px 18px rgba(43,125,255,0.18)}
+.midi-actions{display:flex;flex-direction:column;gap:8px;margin-left:6px}
+.midi-actions .btn{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 12px;border-radius:10px;color:#fff}
+.container{max-width:1280px;margin:120px auto 48px;padding:18px;border-radius:12px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);box-shadow:0 10px 30px rgba(2,6,23,0.6)}
+.header{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+.brand{font-size:16px;color:#fff;font-weight:700}
+.info{display:flex;flex-direction:column;gap:6px;padding:12px;background:rgba(255,255,255,0.02);border-radius:10px}
+.display{display:flex;align-items:center;gap:14px}
+.chord{font-size:20px;color:#fff;font-weight:700}
+.notes{font-size:13px;color:var(--muted);min-width:260px}
+.piano-wrap{position:relative;margin-top:14px;border-radius:12px;padding:18px;background:linear-gradient(180deg,rgba(255,255,255,0.01),transparent);overflow:hidden}
+.piano{position:relative;height:220px;user-select:none;overflow:hidden;display:flex;justify-content:center}
+.white-key{position:absolute;height:220px;background:var(--white-key);border:1px solid rgba(0,0,0,0.08);border-radius:3px;box-shadow:inset 0 -6px 12px rgba(0,0,0,0.06);transition:transform .06s,background .06s}
+.black-key{position:absolute;background:var(--black-key);border-radius:3px;top:0;z-index:3;box-shadow:0 6px 14px rgba(2,6,23,0.6);transition:transform .06s,background .06s}
+.key-label{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);font-size:9px;color:#000}
+.white-key.active{background:var(--active);color:white;transform:translateY(-4px)}
+.black-key.active{background:var(--accent);transform:translateY(-4px)}
+.controls-row{display:flex;gap:10px;align-items:center}
+.small{font-size:12px;color:var(--muted)}
+.note-pill{display:inline-block;padding:6px 10px;border-radius:999px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.03);color:#fff;font-weight:600}
+.footer-hint{font-size:12px;color:var(--muted);margin-top:10px}
+@media(max-width:800px){.midi-panel{left:12px;transform:none;top:12px;width:calc(100% - 24px);flex-direction:column;align-items:stretch}.midi-list{justify-content:flex-start}}
+</style>
+</head>
+<body>
+<div class="midi-panel" id="midiPanel">
+  <div class="midi-title">Input</div>
+  <div class="midi-list" id="midiList"></div>
+  <div class="midi-actions">
+    <button id="rescan" class="midi-btn">rescan</button>
+    <button id="soundToggle" class="midi-btn">sound off</button>
+  </div>
+</div>
+<div class="container">
+  <div class="header">
+    <div class="brand">midi piano listener</div>
+  </div>
+  <div class="info">
+    <div class="display">
+      <div class="chord" id="chordName">no input</div>
+      <div class="notes" id="noteList">play a note on your piano to begin</div>
+    </div>
+    <div class="controls-row">
+      <div class="small">range a0 to c8</div>
+      <div style="flex:1"></div>
+      <div class="note-pill" id="heldCount">held 0</div>
+    </div>
+  </div>
+  <div class="piano-wrap">
+    <div class="piano" id="piano" tabindex="0"></div>
+  </div>
+  <div class="footer-hint">allow midi access when prompted, click sound to enable audio, click an input to connect</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@tonaljs/tonal@3.7.0/browser/tonal.min.js"></script>
+<script>
+let midiAccess
+let chosenInput
+let activeNotes = new Set()
+const midiList = document.getElementById('midiList')
+const rescan = document.getElementById('rescan')
+const soundToggle = document.getElementById('soundToggle')
+const piano = document.getElementById('piano')
+const chordName = document.getElementById('chordName')
+const noteList = document.getElementById('noteList')
+const heldCount = document.getElementById('heldCount')
+const noteNames = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
+let audioCtx = null
+let soundEnabled = false
+const activeOscs = new Map()
+function print(...a){console.log(...a)}
+function funcRequestMidi(){navigator.requestMIDIAccess().then(funcOnMidiSuccess).catch(()=>{chordName.textContent='midi access denied'})}
+function funcOnMidiSuccess(m){midiAccess = m;funcPopulateMidiList();midiAccess.onstatechange = ()=>funcPopulateMidiList()}
+function funcPopulateMidiList(){midiList.innerHTML='';const inputs = Array.from(midiAccess.inputs.values());if(inputs.length===0){const b=document.createElement('div');b.className='midi-btn';b.textContent='no midi inputs detected';b.style.opacity=0.6; midiList.appendChild(b);chordName.textContent='no midi input';return}
+for(const input of inputs){const b=document.createElement('button');b.className='midi-btn';b.dataset.id = input.id; b.textContent = input.name || input.id; b.addEventListener('click',()=>{funcSelectInput(input.id,b)}); midiList.appendChild(b)} }
+function funcSelectInput(id,btn){if(!midiAccess) return;const prev = midiList.querySelector('.midi-btn.active'); if(prev) prev.classList.remove('active'); btn.classList.add('active'); funcConnectToInput(id)}
+function funcConnectToInput(id){if(!midiAccess) return; if(chosenInput){chosenInput.onmidimessage = null} chosenInput = midiAccess.inputs.get(id); if(chosenInput){chosenInput.onmidimessage = funcOnMidiMessage; chordName.textContent = 'connected to ' + (chosenInput.name || chosenInput.id)} }
+function funcOnMidiMessage(e){const [status,data1,data2] = e.data;const cmd = status & 0xf0; if(cmd === 0x90 && data2>0){funcNoteOn(data1,data2)} else if(cmd === 0x80 || (cmd === 0x90 && data2===0)){funcNoteOff(data1)} }
+function funcNoteOn(midi,velocity=127){if(midi < 21 || midi > 108) return; activeNotes.add(midi);funcUpdateKeyVisual(midi,true);funcUpdateDisplay(); if(soundEnabled) funcPlayNoteAudio(midi,velocity)}
+function funcNoteOff(midi){if(midi < 21 || midi > 108) return; activeNotes.delete(midi);funcUpdateKeyVisual(midi,false);funcUpdateDisplay(); if(soundEnabled) funcStopNoteAudio(midi)}
+function funcUpdateKeyVisual(midi,on){const el = document.querySelector(`[data-midi='${midi}']`); if(!el) return; on?el.classList.add('active'):el.classList.remove('active')}
+function funcMidiToName(midi){const name = noteNames[midi%12]; const oct = Math.floor(midi/12)-1; return name + oct}
+function funcMidiToFreq(m){return 440 * Math.pow(2,(m-69)/12)}
+function funcUpdateDisplay(){const held = Array.from(activeNotes).sort((a,b)=>a-b); heldCount.textContent = 'held ' + held.length; if(held.length===0){chordName.textContent='no input'; noteList.textContent='play a note on your piano to begin'; return} if(held.length===1){const single = funcMidiToName(held[0]); chordName.textContent = single; noteList.textContent = single; return} const names = held.map(m=>funcMidiToName(m)).join(' '); noteList.textContent = names; chordName.textContent = funcDetectChord(held)}
+function funcDetectChord(held){try{if(window.Tonal && Tonal.Note && Tonal.Chord && Tonal.Note.fromMidi){const notes = held.map(m=>Tonal.Note.fromMidi(m)); const found = Tonal.Chord.detect(notes); if(found && found.length>0) return found[0]}}catch(e){} const pcs = Array.from(new Set(held.map(n=>noteNames[n%12]))); return pcs.join('-')}
+function funcPlayNoteAudio(midi,velocity=127){if(!audioCtx) return; if(activeOscs.has(midi)) return; const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.type = 'sine'; osc.frequency.value = funcMidiToFreq(midi); const v = Math.min(Math.max(velocity/127,0.02),1)*0.22; gain.gain.setValueAtTime(0,audioCtx.currentTime); gain.gain.linearRampToValueAtTime(v,audioCtx.currentTime+0.01); osc.connect(gain); gain.connect(audioCtx.destination); osc.start(); activeOscs.set(midi,{osc,gain})}
+function funcStopNoteAudio(midi){const node = activeOscs.get(midi); if(!node) return; const {osc,gain} = node; gain.gain.cancelScheduledValues(audioCtx.currentTime); gain.gain.setValueAtTime(gain.gain.value,audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0,audioCtx.currentTime+0.06); setTimeout(()=>{try{osc.stop()}catch(e){}},90); activeOscs.delete(midi)}
+function funcBuildPiano(){piano.innerHTML=''; const start=21,end=108; const wrapper = document.createElement('div'); wrapper.style.position='relative'; const viewportWidth = Math.min(window.innerWidth - 80,1280); const whiteWidth = Math.max(10, Math.floor(viewportWidth / 88)); const blackWidth = Math.max(6, Math.round(whiteWidth * 0.64)); const whiteHeight = 220; const blackHeight = Math.round(whiteHeight * 0.55); const whiteKeys = []; let wi = 0; for(let m=start;m<=end;m++){const pc = m%12; const isBlack = [1,3,6,8,10].includes(pc); if(!isBlack){const w = document.createElement('div'); w.className='white-key'; w.dataset.midi = m; w.style.width = whiteWidth + 'px'; w.style.height = whiteHeight + 'px'; w.style.left = (wi * whiteWidth) + 'px'; const label = document.createElement('div'); label.className='key-label'; label.textContent = funcMidiToName(m); w.appendChild(label); w.addEventListener('mousedown',()=>{funcNoteOn(m,100)}); w.addEventListener('mouseup',()=>{funcNoteOff(m)}); w.addEventListener('mouseleave',()=>{funcNoteOff(m)}); w.addEventListener('touchstart',(ev)=>{ev.preventDefault();funcNoteOn(m,100)}); w.addEventListener('touchend',(ev)=>{ev.preventDefault();funcNoteOff(m)}); wrapper.appendChild(w); whiteKeys.push({midi:m,left:wi * whiteWidth}); wi++}} for(let m=start;m<=end;m++){const pc = m%12; const isBlack = [1,3,6,8,10].includes(pc); if(isBlack){let leftIndex = whiteKeys.map(x=>x.midi).filter(x=>x<m).length - 1; if(leftIndex<0) leftIndex = 0; const left = (whiteKeys[leftIndex].left) + whiteWidth - (blackWidth/2); const b = document.createElement('div'); b.className='black-key'; b.dataset.midi = m; b.style.width = blackWidth + 'px'; b.style.height = blackHeight + 'px'; b.style.left = left + 'px'; const label = document.createElement('div'); label.className='key-label'; label.style.color = '#fff'; label.textContent = funcMidiToName(m); b.appendChild(label); b.addEventListener('mousedown',()=>{funcNoteOn(m,100)}); b.addEventListener('mouseup',()=>{funcNoteOff(m)}); b.addEventListener('mouseleave',()=>{funcNoteOff(m)}); b.addEventListener('touchstart',(ev)=>{ev.preventDefault();funcNoteOn(m,100)}); b.addEventListener('touchend',(ev)=>{ev.preventDefault();funcNoteOff(m)}); wrapper.appendChild(b)}} wrapper.style.width = (whiteKeys.length * whiteWidth) + 'px'; wrapper.style.height = whiteHeight + 'px'; wrapper.style.margin = '0 auto'; piano.appendChild(wrapper)}
+rescan.addEventListener('click',()=>{if(navigator.requestMIDIAccess) funcRequestMidi()})
+soundToggle.addEventListener('click',()=>{if(!audioCtx){audioCtx = new (window.AudioContext || window.webkitAudioContext)()} soundEnabled = !soundEnabled; soundToggle.textContent = soundEnabled? 'sound on' : 'sound off'; if(!soundEnabled){for(const m of Array.from(activeOscs.keys())) funcStopNoteAudio(m)}})
+window.addEventListener('resize',()=>{funcBuildPiano()})
+funcBuildPiano()
+if(navigator.requestMIDIAccess) funcRequestMidi(); else chordName.textContent='web midi not supported'
+</script>
+</body>
+</html>
